@@ -16,6 +16,7 @@ import Subscriber from './models/Subscriber.js';
 
 export function createApp() {
   const app = express();
+  if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
   const configuredOrigins = [process.env.FRONTEND_URL, process.env.ALLOWED_ORIGINS]
     .filter(Boolean)
     .flatMap((value) => value.split(','))
@@ -46,13 +47,28 @@ export function createApp() {
   const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false });
   const publicLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 100, standardHeaders: true, legacyHeaders: false });
   const validAffiliateUrl = (value) => typeof value === 'string' && /^https?:\/\//i.test(value);
-  const signToken = (id) => jwt.sign({ id, role: 'admin' }, process.env.JWT_SECRET || 'development-only-secret', { expiresIn: '8h' });
+  const jwtSecret = process.env.JWT_SECRET || 'development-only-secret';
+  const signToken = (id) => jwt.sign({ id, role: 'admin' }, jwtSecret, { expiresIn: '8h' });
+  const authCookieOptions = {
+    httpOnly: true,
+    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    path: '/'
+  };
 
   async function requireAdmin(req, res, next) {
     try {
-      const token = req.cookies?.affiliate_admin;
-      if (!token) return res.status(401).json({ message: 'Authentication required' });
-      const payload = jwt.verify(token, process.env.JWT_SECRET || 'development-only-secret');
+      const bearerToken = req.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1];
+      const tokens = [req.cookies?.affiliate_admin, bearerToken].filter(Boolean);
+      if (!tokens.length) return res.status(401).json({ message: 'Authentication required' });
+      let payload;
+      for (const token of tokens) {
+        try {
+          payload = jwt.verify(token, jwtSecret);
+          break;
+        } catch {}
+      }
+      if (!payload) return res.status(401).json({ message: 'Invalid or expired session' });
       const user = await User.findById(payload.id);
       if (!user || user.role !== 'admin') return res.status(401).json({ message: 'Admin access required' });
       req.user = user;
@@ -69,11 +85,12 @@ export function createApp() {
     if (!email || !password) return res.status(400).json({ message: 'Email and password are required' });
     const user = await User.findOne({ email: String(email).toLowerCase().trim() });
     if (!user || !(await bcrypt.compare(password, user.passwordHash))) return res.status(401).json({ message: 'Invalid email or password' });
-    res.cookie('affiliate_admin', signToken(user._id), { httpOnly: true, sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 8 * 60 * 60 * 1000 });
-    res.json({ user: { email: user.email, role: user.role } });
+    const token = signToken(user._id);
+    res.cookie('affiliate_admin', token, { ...authCookieOptions, maxAge: 8 * 60 * 60 * 1000 });
+    res.json({ user: { email: user.email, role: user.role }, token });
   });
 
-  app.post('/api/auth/logout', (_req, res) => { res.clearCookie('affiliate_admin'); res.json({ message: 'Logged out' }); });
+  app.post('/api/auth/logout', (_req, res) => { res.clearCookie('affiliate_admin', authCookieOptions); res.json({ message: 'Logged out' }); });
   app.get('/api/auth/me', requireAdmin, (req, res) => res.json({ user: { email: req.user.email, role: req.user.role } }));
 
   app.get('/api/products', publicLimiter, async (req, res) => {

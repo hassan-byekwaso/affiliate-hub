@@ -40,11 +40,26 @@ beforeEach(async () => {
 
 describe('public API', () => {
   it('allows configured and Vercel origins during CORS preflight', async () => {
-    for (const origin of ['https://client-opal-nine-36.vercel.app', 'https://preview-team.vercel.app']) {
+    for (const origin of ['http://localhost:5173', 'https://client-opal-nine-36.vercel.app', 'https://preview-team.vercel.app']) {
       const res = await request(app).options('/api/auth/login').set('Origin', origin).set('Access-Control-Request-Method', 'POST');
       expect(res.status).toBe(204);
       expect(res.headers['access-control-allow-origin']).toBe(origin);
+      expect(res.headers['access-control-allow-credentials']).toBe('true');
     }
+  });
+
+  it('normalizes a trailing slash on the configured frontend origin', async () => {
+    const originalFrontendUrl = process.env.FRONTEND_URL;
+    process.env.FRONTEND_URL = 'https://affiliatehub.example/';
+    const configuredApp = createApp();
+    process.env.FRONTEND_URL = originalFrontendUrl;
+
+    const res = await request(configuredApp).options('/api/auth/login')
+      .set('Origin', 'https://affiliatehub.example')
+      .set('Access-Control-Request-Method', 'POST');
+    expect(res.status).toBe(204);
+    expect(res.headers['access-control-allow-origin']).toBe('https://affiliatehub.example');
+    expect(res.headers['access-control-allow-credentials']).toBe('true');
   });
 
   it('returns health status', async () => {
@@ -99,10 +114,38 @@ describe('admin API', () => {
   it('logs in and permits authenticated CRUD access', async () => {
     const login = await agent.post('/api/auth/login').send({email:'admin@example.com',password:'secret123'});
     expect(login.status).toBe(200);
+    expect(login.headers['set-cookie'][0]).toContain('SameSite=Lax');
+    expect(login.headers['set-cookie'][0]).toContain('Path=/');
+    expect(login.headers['set-cookie'][0]).not.toContain('Secure');
     const products = await agent.get('/api/admin/products');
     expect(products.status).toBe(200);
     expect(products.body).toHaveLength(2);
     const create = await agent.post('/api/admin/products').send({name:'Gamma',slug:'gamma',category:'Marketing',tagline:'Marketing tools',description:'Marketing platform',pricingText:'$10/mo',rating:4.4,pros:['Good'],cons:['Cost'],specs:[],affiliateUrl:'https://example.com/gamma',isPublished:true});
     expect(create.status).toBe(201);
+  });
+
+  it('sets secure cross-site cookies and trusts the production proxy', async () => {
+    const originalNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    const productionApp = createApp();
+    process.env.NODE_ENV = originalNodeEnv;
+
+    expect(productionApp.get('trust proxy')).toBe(1);
+    const login = await request(productionApp).post('/api/auth/login').send({email:'admin@example.com',password:'secret123'});
+    expect(login.status).toBe(200);
+    expect(login.headers['set-cookie'][0]).toContain('HttpOnly');
+    expect(login.headers['set-cookie'][0]).toContain('Secure');
+    expect(login.headers['set-cookie'][0]).toContain('SameSite=None');
+    expect(login.headers['set-cookie'][0]).toContain('Path=/');
+  });
+
+  it('authenticates protected admin requests with a bearer token', async () => {
+    const login = await request(app).post('/api/auth/login').send({email:'admin@example.com',password:'secret123'});
+    expect(login.status).toBe(200);
+    expect(login.body.token).toBeTruthy();
+
+    const products = await request(app).get('/api/admin/products').set('Authorization', `Bearer ${login.body.token}`);
+    expect(products.status).toBe(200);
+    expect(products.body).toHaveLength(2);
   });
 });

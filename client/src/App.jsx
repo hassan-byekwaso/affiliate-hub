@@ -3,11 +3,20 @@ import { Link, Navigate, Route, Routes, useNavigate, useParams, useSearchParams 
 import ReactMarkdown from 'react-markdown';
 import { ArrowRight, BarChart3, Check, ChevronRight, ExternalLink, LayoutGrid, Mail, Menu, Search, ShieldCheck, Star, Users, X } from 'lucide-react';
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+const configuredApiUrl = import.meta.env.VITE_API_URL?.trim();
+const API = (configuredApiUrl || (import.meta.env.DEV ? 'http://localhost:5000' : ''))
+  .replace(/\/+$/, '')
+  .replace(/\/api$/i, '');
 const categories = ['Web Hosting','AI Tools','E-Commerce','VPN & Security','Marketing','Productivity'];
 
 async function api(path, options = {}) {
-  const response = await fetch(`${API}${path}`, { credentials:'include', headers:{'Content-Type':'application/json', ...(options.headers||{})}, ...options });
+  if (!API) throw new Error('VITE_API_URL must be set to the backend URL for production builds.');
+  if (path === '/api/auth/logout') sessionStorage.removeItem('affiliatehub-admin-token');
+  const headers = new Headers(options.headers || {});
+  if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  const token = sessionStorage.getItem('affiliatehub-admin-token');
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  const response = await fetch(`${API}${path}`, { ...options, credentials:'include', headers });
   if (!response.ok) throw new Error((await response.json().catch(()=>({message:'Request failed'}))).message);
   return response.status === 204 ? null : response.json();
 }
