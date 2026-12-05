@@ -39,6 +39,14 @@ beforeEach(async () => {
 });
 
 describe('public API', () => {
+  it('allows configured and Vercel origins during CORS preflight', async () => {
+    for (const origin of ['https://client-opal-nine-36.vercel.app', 'https://preview-team.vercel.app']) {
+      const res = await request(app).options('/api/auth/login').set('Origin', origin).set('Access-Control-Request-Method', 'POST');
+      expect(res.status).toBe(204);
+      expect(res.headers['access-control-allow-origin']).toBe(origin);
+    }
+  });
+
   it('returns health status', async () => {
     const res = await request(app).get('/api/health');
     expect(res.status).toBe(200);
@@ -67,6 +75,7 @@ describe('public API', () => {
     expect(res.headers['cache-control']).toContain('no-store');
     const product = await Product.findOne({slug:'alpha-host'});
     expect(product.clickCount).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
     const event = await ClickEvent.findOne({slug:'alpha-host'});
     expect(event.sourcePage).toBe('review');
     expect(event.userAgentHash).toMatch(/^[a-f0-9]{64}$/);

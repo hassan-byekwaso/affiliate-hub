@@ -16,10 +16,30 @@ import Subscriber from './models/Subscriber.js';
 
 export function createApp() {
   const app = express();
-  const allowedOrigins = [process.env.FRONTEND_URL, 'http://localhost:5173'].filter(Boolean);
+  const configuredOrigins = [process.env.FRONTEND_URL, process.env.ALLOWED_ORIGINS]
+    .filter(Boolean)
+    .flatMap((value) => value.split(','))
+    .map((value) => value.trim().replace(/\/$/, ''))
+    .filter(Boolean);
+  const allowedOrigins = new Set([...configuredOrigins, 'http://localhost:5173', 'http://127.0.0.1:5173']);
+  const isAllowedOrigin = (origin) => {
+    if (!origin) return true;
+    if (allowedOrigins.has(origin)) return true;
+    try {
+      const url = new URL(origin);
+      return url.protocol === 'https:' && url.hostname.endsWith('.vercel.app');
+    } catch {
+      return false;
+    }
+  };
 
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
-  app.use(cors({ origin: (origin, cb) => !origin || allowedOrigins.includes(origin) ? cb(null, true) : cb(new Error('Origin not allowed')), credentials: true }));
+  app.use(cors({
+    origin: (origin, cb) => isAllowedOrigin(origin) ? cb(null, true) : cb(new Error('Origin not allowed')),
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization']
+  }));
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
 
