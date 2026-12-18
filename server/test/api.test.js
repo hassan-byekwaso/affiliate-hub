@@ -3,6 +3,8 @@ import request from 'supertest';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import { readFileSync } from 'node:fs';
 import { createApp } from '../src/app.js';
 import User from '../src/models/User.js';
 import Product from '../src/models/Product.js';
@@ -39,13 +41,24 @@ beforeEach(async () => {
 });
 
 describe('public API', () => {
-  it('allows configured and Vercel origins during CORS preflight', async () => {
-    for (const origin of ['http://localhost:5173', 'https://client-opal-nine-36.vercel.app', 'https://preview-team.vercel.app']) {
+  it('allows configured origins during CORS preflight', async () => {
+    for (const origin of ['http://localhost:5173', 'https://client-opal-nine-36.vercel.app']) {
       const res = await request(app).options('/api/auth/login').set('Origin', origin).set('Access-Control-Request-Method', 'POST');
       expect(res.status).toBe(204);
       expect(res.headers['access-control-allow-origin']).toBe(origin);
       expect(res.headers['access-control-allow-credentials']).toBe('true');
     }
+  });
+
+  it('rejects an untrusted origin', async () => {
+    const res = await request(app).post('/api/subscribers').set('Origin', 'https://untrusted.example').send({ email: 'test@example.com' });
+    expect(res.status).toBe(403);
+  });
+
+  it('contains no insecure default admin credential bootstrap', () => {
+    const seedSource = readFileSync(new URL('../src/seed.js', import.meta.url), 'utf8');
+    expect(seedSource).not.toContain('ChangeMe123');
+    expect(seedSource).not.toContain('admin@affiliatehub.local');
   });
 
   it('normalizes a trailing slash on the configured frontend origin', async () => {
@@ -111,41 +124,73 @@ describe('admin API', () => {
     expect(res.status).toBe(401);
   });
 
-  it('logs in and permits authenticated CRUD access', async () => {
-    const login = await agent.post('/api/auth/login').send({email:'admin@example.com',password:'secret123'});
+  it('rejects invalid credentials', async () => {
+    const res = await request(app).post('/api/auth/login').send({email:'admin@example.com',password:'incorrect'});
+    expect(res.status).toBe(401);
+  });
+
+  it('logs in and permits authenticated CSRF-protected CRUD access', async () => {
+    const login = await agent.post('/api/auth/login').set('Origin', 'http://localhost:5173').send({email:'admin@example.com',password:'secret123'});
     expect(login.status).toBe(200);
     expect(login.headers['set-cookie'][0]).toContain('SameSite=Lax');
     expect(login.headers['set-cookie'][0]).toContain('Path=/');
     expect(login.headers['set-cookie'][0]).not.toContain('Secure');
-    const products = await agent.get('/api/admin/products');
+    const products = await agent.get('/api/admin/products').set('Origin', 'http://localhost:5173');
     expect(products.status).toBe(200);
     expect(products.body).toHaveLength(2);
-    const create = await agent.post('/api/admin/products').send({name:'Gamma',slug:'gamma',category:'Marketing',tagline:'Marketing tools',description:'Marketing platform',pricingText:'$10/mo',rating:4.4,pros:['Good'],cons:['Cost'],specs:[],affiliateUrl:'https://example.com/gamma',isPublished:true});
+    const csrfCookie = login.headers['set-cookie'].find((value) => value.startsWith('affiliate_csrf='));
+    const csrfToken = csrfCookie.split(';')[0].split('=')[1];
+    const missingCsrf = await agent.post('/api/admin/products').set('Origin', 'http://localhost:5173').send({name:'Blocked',slug:'blocked',category:'Marketing',tagline:'Blocked',description:'Blocked',pricingText:'$10/mo',rating:4.4,pros:['Good'],cons:['Cost'],specs:[],affiliateUrl:'https://example.com/blocked',isPublished:true});
+    expect(missingCsrf.status).toBe(403);
+    const create = await agent.post('/api/admin/products').set('Origin', 'http://localhost:5173').set('X-CSRF-Token', csrfToken).send({name:'Gamma',slug:'gamma',category:'Marketing',tagline:'Marketing tools',description:'Marketing platform',pricingText:'$10/mo',rating:4.4,pros:['Good'],cons:['Cost'],specs:[],affiliateUrl:'https://example.com/gamma',isPublished:true});
     expect(create.status).toBe(201);
   });
 
   it('sets secure cross-site cookies and trusts the production proxy', async () => {
     const originalNodeEnv = process.env.NODE_ENV;
+    const originalJwtSecret = process.env.JWT_SECRET;
+    const originalFrontendUrl = process.env.FRONTEND_URL;
     process.env.NODE_ENV = 'production';
+    process.env.JWT_SECRET = 'test-production-secret';
+    process.env.FRONTEND_URL = 'https://affiliatehub.example';
     const productionApp = createApp();
-    process.env.NODE_ENV = originalNodeEnv;
 
     expect(productionApp.get('trust proxy')).toBe(1);
-    const login = await request(productionApp).post('/api/auth/login').send({email:'admin@example.com',password:'secret123'});
+    const login = await request(productionApp).post('/api/auth/login').set('Origin', 'https://affiliatehub.example').send({email:'admin@example.com',password:'secret123'});
     expect(login.status).toBe(200);
     expect(login.headers['set-cookie'][0]).toContain('HttpOnly');
     expect(login.headers['set-cookie'][0]).toContain('Secure');
     expect(login.headers['set-cookie'][0]).toContain('SameSite=None');
     expect(login.headers['set-cookie'][0]).toContain('Path=/');
+    process.env.NODE_ENV = originalNodeEnv;
+    process.env.JWT_SECRET = originalJwtSecret;
+    process.env.FRONTEND_URL = originalFrontendUrl;
   });
 
-  it('authenticates protected admin requests with a bearer token', async () => {
+  it('fails safely when production JWT secret is missing', () => {
+    const originalNodeEnv = process.env.NODE_ENV;
+    const originalJwtSecret = process.env.JWT_SECRET;
+    process.env.NODE_ENV = 'production';
+    delete process.env.JWT_SECRET;
+    expect(() => createApp()).toThrow(/JWT_SECRET is required/i);
+    process.env.NODE_ENV = originalNodeEnv;
+    process.env.JWT_SECRET = originalJwtSecret;
+  });
+
+  it('rejects expired and invalid JWT cookies', async () => {
+    const expired = jwt.sign({id:'missing',role:'admin'}, process.env.JWT_SECRET || 'test-secret', {expiresIn:'-1s'});
+    const expiredRes = await request(app).get('/api/admin/products').set('Cookie', `affiliate_admin=${expired}`);
+    expect(expiredRes.status).toBe(401);
+    const invalidRes = await request(app).get('/api/admin/products').set('Cookie', 'affiliate_admin=invalid');
+    expect(invalidRes.status).toBe(401);
+  });
+
+  it('does not expose JWTs in login responses or accept bearer-only sessions', async () => {
     const login = await request(app).post('/api/auth/login').send({email:'admin@example.com',password:'secret123'});
     expect(login.status).toBe(200);
-    expect(login.body.token).toBeTruthy();
+    expect(login.body.token).toBeUndefined();
 
-    const products = await request(app).get('/api/admin/products').set('Authorization', `Bearer ${login.body.token}`);
-    expect(products.status).toBe(200);
-    expect(products.body).toHaveLength(2);
+    const products = await request(app).get('/api/admin/products').set('Authorization', 'Bearer invalid-token');
+    expect(products.status).toBe(401);
   });
 });

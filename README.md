@@ -23,7 +23,7 @@ AffiliateHub is a production-ready React and Express application for affiliate s
 
    ```env
    MONGODB_URI=mongodb://127.0.0.1:27017/affiliatehub
-   JWT_SECRET=local-development-only-change-in-production
+   JWT_SECRET=<configure-a-long-random-development-secret>
    FRONTEND_URL=http://localhost:5173
    PUBLIC_URL=http://localhost:5173
    ```
@@ -34,7 +34,7 @@ AffiliateHub is a production-ready React and Express application for affiliate s
    npm run seed
    ```
 
-   This creates the default admin, 8 products, and 3 guides. To seed or reset only the admin account, set `ADMIN_EMAIL` and `ADMIN_PASSWORD` and run `npm run seed:admin`.
+   Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` explicitly before creating the first administrator. Product and guide seeding preserves an existing administrator unless both variables are supplied for an intentional credential update.
 
 4. Start both applications:
 
@@ -54,12 +54,9 @@ npm run build
 
 The test suite uses MongoDB Memory Server and does not require an external MongoDB process.
 
-## Default admin
+## Administrator bootstrap
 
-- Email: `admin@affiliatehub.local`
-- Password: `ChangeMe123!`
-
-Change these through `ADMIN_EMAIL` and `ADMIN_PASSWORD` before seeding production.
+No default administrator credentials are included. Configure `ADMIN_EMAIL` and `ADMIN_PASSWORD` through your local environment or deployment secret manager before the first explicit admin bootstrap.
 
 ## Render deployment
 
@@ -68,9 +65,9 @@ Change these through `ADMIN_EMAIL` and `ADMIN_PASSWORD` before seeding productio
    - Root directory: `server`
    - Build command: `npm install`
    - Start command: `npm start`
-3. Set `MONGODB_URI`, `JWT_SECRET`, `FRONTEND_URL`, and `PUBLIC_URL`.
-4. Set `FRONTEND_URL` to the deployed Vercel origin, for example `https://affiliatehub.vercel.app`.
-5. Run `npm run seed` once with production `MONGODB_URI` and production admin credentials.
+3. Set `MONGODB_URI`, `JWT_SECRET`, `FRONTEND_URL`, `ALLOWED_ORIGINS`, `PUBLIC_URL`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD`.
+4. Set `FRONTEND_URL` and `ALLOWED_ORIGINS` only to the exact trusted frontend origins.
+5. Run `npm run seed` once with production `MONGODB_URI` and explicit production administrator credentials.
 
 ## Vercel deployment
 

@@ -27,15 +27,24 @@ const guides = [
 
 async function main() {
   await mongoose.connect(mongoUri);
-  const email = (process.env.ADMIN_EMAIL || 'admin@affiliatehub.local').toLowerCase();
-  const passwordHash = await bcrypt.hash(process.env.ADMIN_PASSWORD || 'ChangeMe123!', 12);
-  await User.findOneAndUpdate({email},{email,passwordHash,role:'admin'},{upsert:true,new:true,setDefaultsOnInsert:true});
+  const configuredEmail = process.env.ADMIN_EMAIL?.toLowerCase().trim();
+  const configuredPassword = process.env.ADMIN_PASSWORD;
+  if (configuredEmail || configuredPassword) {
+    if (!configuredEmail || !configuredPassword) throw new Error('Admin bootstrap requires both ADMIN_EMAIL and ADMIN_PASSWORD.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(configuredEmail)) throw new Error('ADMIN_EMAIL must be a valid email address.');
+    if (configuredPassword.length < 12) throw new Error('ADMIN_PASSWORD must contain at least 12 characters.');
+    const passwordHash = await bcrypt.hash(configuredPassword, 12);
+    await User.findOneAndUpdate({email:configuredEmail},{email:configuredEmail,passwordHash,role:'admin'},{upsert:true,new:true,setDefaultsOnInsert:true});
+  } else {
+    const existingAdmin = await User.exists({role:'admin'});
+    if (!existingAdmin) throw new Error('No administrator exists. Set ADMIN_EMAIL and ADMIN_PASSWORD for the explicit bootstrap.');
+  }
   for (const product of productDocs) await Product.findOneAndUpdate({slug:product.slug},product,{upsert:true,new:true,setDefaultsOnInsert:true});
   const all = await Product.find({slug:{ $in:productDocs.map(p => p.slug)}});
   const ids = Object.fromEntries(all.map(p => [p.slug,p._id]));
   const links = [['hostinger','namecheap'],['nordvpn'],['shopify','systeme-io','brevo']];
   for (let i = 0; i < guides.length; i++) await Guide.findOneAndUpdate({slug:guides[i].slug},{...guides[i],featuredProductIds:links[i].map(slug=>ids[slug]).filter(Boolean)},{upsert:true,new:true,setDefaultsOnInsert:true});
-  console.log(`Seeded 1 admin, ${products.length} products, and ${guides.length} guides.`);
+  console.log(`Seeded ${products.length} products and ${guides.length} guides. Administrator configuration verified.`);
   await mongoose.disconnect();
 }
 main().catch(async error => { console.error(error); await mongoose.disconnect().catch(()=>{}); process.exit(1); });
