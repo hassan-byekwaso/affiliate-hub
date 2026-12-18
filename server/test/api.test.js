@@ -41,13 +41,38 @@ beforeEach(async () => {
 });
 
 describe('public API', () => {
-  it('allows configured origins during CORS preflight', async () => {
+  it('allows exact production and local origins during CORS preflight', async () => {
     for (const origin of ['http://localhost:5173', 'https://client-opal-nine-36.vercel.app']) {
-      const res = await request(app).options('/api/auth/login').set('Origin', origin).set('Access-Control-Request-Method', 'POST');
+      const res = await request(app).options('/api/auth/login')
+        .set('Origin', origin)
+        .set('Access-Control-Request-Method', 'POST')
+        .set('Access-Control-Request-Headers', 'content-type,x-csrf-token');
       expect(res.status).toBe(204);
       expect(res.headers['access-control-allow-origin']).toBe(origin);
       expect(res.headers['access-control-allow-credentials']).toBe('true');
+      expect(res.headers['access-control-allow-methods']).toContain('POST');
+      expect(res.headers['access-control-allow-headers'].toLowerCase()).toContain('content-type');
+      expect(res.headers['access-control-allow-headers'].toLowerCase()).toContain('x-csrf-token');
     }
+  });
+
+  it('allows the exact production origin without deployment environment variables', async () => {
+    const originalFrontendUrl = process.env.FRONTEND_URL;
+    const originalAllowedOrigins = process.env.ALLOWED_ORIGINS;
+    delete process.env.FRONTEND_URL;
+    delete process.env.ALLOWED_ORIGINS;
+    const productionOriginApp = createApp();
+    if (originalFrontendUrl) process.env.FRONTEND_URL = originalFrontendUrl;
+    else delete process.env.FRONTEND_URL;
+    if (originalAllowedOrigins) process.env.ALLOWED_ORIGINS = originalAllowedOrigins;
+    else delete process.env.ALLOWED_ORIGINS;
+
+    const res = await request(productionOriginApp).options('/api/auth/login')
+      .set('Origin', 'https://client-opal-nine-36.vercel.app')
+      .set('Access-Control-Request-Method', 'POST');
+    expect(res.status).toBe(204);
+    expect(res.headers['access-control-allow-origin']).toBe('https://client-opal-nine-36.vercel.app');
+    expect(res.headers['access-control-allow-credentials']).toBe('true');
   });
 
   it('rejects an untrusted origin', async () => {

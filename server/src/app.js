@@ -23,7 +23,8 @@ export function createApp() {
     .flatMap((value) => value.split(','))
     .map((value) => value.trim().replace(/\/$/, ''))
     .filter(Boolean);
-  const allowedOrigins = new Set([...configuredOrigins, 'http://localhost:5173', 'http://127.0.0.1:5173']);
+  const productionFrontendOrigin = 'https://client-opal-nine-36.vercel.app';
+  const allowedOrigins = new Set([productionFrontendOrigin, ...configuredOrigins, 'http://localhost:5173', 'http://127.0.0.1:5173']);
   const isAllowedOrigin = (origin) => !origin || allowedOrigins.has(origin);
 
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
