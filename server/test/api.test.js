@@ -75,6 +75,16 @@ describe('public API', () => {
     expect(res.headers['access-control-allow-credentials']).toBe('true');
   });
 
+  it('initializes a CSRF token with matching readable and response values', async () => {
+    const res = await request(app).get('/api/auth/csrf')
+      .set('Origin', 'http://localhost:5173');
+    expect(res.status).toBe(200);
+    expect(res.body.csrfToken).toMatch(/^[a-f0-9]{64}$/);
+    const csrfCookie = res.headers['set-cookie'].find((value) => value.startsWith('affiliate_csrf='));
+    expect(csrfCookie).toContain(`affiliate_csrf=${res.body.csrfToken}`);
+    expect(csrfCookie).not.toContain('HttpOnly');
+  });
+
   it('rejects an untrusted origin', async () => {
     const res = await request(app).post('/api/subscribers').set('Origin', 'https://untrusted.example').send({ email: 'test@example.com' });
     expect(res.status).toBe(403);
@@ -149,14 +159,39 @@ describe('admin API', () => {
     expect(res.status).toBe(401);
   });
 
-  it('rejects invalid credentials', async () => {
-    const res = await request(app).post('/api/auth/login').send({email:'admin@example.com',password:'incorrect'});
+  it('rejects login without a CSRF token', async () => {
+    const res = await request(app).post('/api/auth/login')
+      .set('Origin', 'http://localhost:5173')
+      .send({email:'admin@example.com',password:'secret123'});
+    expect(res.status).toBe(403);
+  });
+
+  it('rejects login with an incorrect CSRF token', async () => {
+    await agent.get('/api/auth/csrf').set('Origin', 'http://localhost:5173');
+    const res = await agent.post('/api/auth/login')
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', 'incorrect')
+      .send({email:'admin@example.com',password:'secret123'});
+    expect(res.status).toBe(403);
+  });
+
+  it('rejects invalid credentials after valid CSRF initialization', async () => {
+    const init = await agent.get('/api/auth/csrf').set('Origin', 'http://localhost:5173');
+    const res = await agent.post('/api/auth/login')
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', init.body.csrfToken)
+      .send({email:'admin@example.com',password:'incorrect'});
     expect(res.status).toBe(401);
   });
 
   it('logs in and permits authenticated CSRF-protected CRUD access', async () => {
-    const login = await agent.post('/api/auth/login').set('Origin', 'http://localhost:5173').send({email:'admin@example.com',password:'secret123'});
+    const init = await agent.get('/api/auth/csrf').set('Origin', 'http://localhost:5173');
+    const login = await agent.post('/api/auth/login')
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', init.body.csrfToken)
+      .send({email:'admin@example.com',password:'secret123'});
     expect(login.status).toBe(200);
+    expect(login.headers['set-cookie'][0]).toContain('HttpOnly');
     expect(login.headers['set-cookie'][0]).toContain('SameSite=Lax');
     expect(login.headers['set-cookie'][0]).toContain('Path=/');
     expect(login.headers['set-cookie'][0]).not.toContain('Secure');
@@ -181,7 +216,12 @@ describe('admin API', () => {
     const productionApp = createApp();
 
     expect(productionApp.get('trust proxy')).toBe(1);
-    const login = await request(productionApp).post('/api/auth/login').set('Origin', 'https://affiliatehub.example').send({email:'admin@example.com',password:'secret123'});
+    const init = await request(productionApp).get('/api/auth/csrf').set('Origin', 'https://affiliatehub.example');
+    const login = await request(productionApp).post('/api/auth/login')
+      .set('Origin', 'https://affiliatehub.example')
+      .set('Cookie', `affiliate_csrf=${init.body.csrfToken}`)
+      .set('X-CSRF-Token', init.body.csrfToken)
+      .send({email:'admin@example.com',password:'secret123'});
     expect(login.status).toBe(200);
     expect(login.headers['set-cookie'][0]).toContain('HttpOnly');
     expect(login.headers['set-cookie'][0]).toContain('Secure');
@@ -211,7 +251,12 @@ describe('admin API', () => {
   });
 
   it('does not expose JWTs in login responses or accept bearer-only sessions', async () => {
-    const login = await request(app).post('/api/auth/login').send({email:'admin@example.com',password:'secret123'});
+    const bearerAgent = request.agent(app);
+    const init = await bearerAgent.get('/api/auth/csrf').set('Origin', 'http://localhost:5173');
+    const login = await bearerAgent.post('/api/auth/login')
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', init.body.csrfToken)
+      .send({email:'admin@example.com',password:'secret123'});
     expect(login.status).toBe(200);
     expect(login.body.token).toBeUndefined();
 

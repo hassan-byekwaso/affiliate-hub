@@ -64,7 +64,9 @@ export function createApp() {
   };
 
   app.use((req, res, next) => {
-    if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) || !req.cookies?.affiliate_admin) return next();
+    const mutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
+    const requiresCsrf = req.path === '/api/auth/login' || req.path === '/api/auth/logout' || Boolean(req.cookies?.affiliate_admin);
+    if (!mutation || !requiresCsrf) return next();
     const cookieToken = req.cookies[csrfCookieName];
     const headerToken = req.get('x-csrf-token');
     if (!cookieToken || !headerToken || cookieToken.length !== headerToken.length) return res.status(403).json({ message: 'CSRF validation failed' });
@@ -93,6 +95,12 @@ export function createApp() {
 
   app.get('/api/health', (_req, res) => res.json({ status: 'ok', database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected' }));
 
+  app.get('/api/auth/csrf', publicLimiter, (_req, res) => {
+    const csrfToken = crypto.randomBytes(32).toString('hex');
+    res.cookie(csrfCookieName, csrfToken, { ...csrfCookieOptions, maxAge: 8 * 60 * 60 * 1000 });
+    res.json({ csrfToken });
+  });
+
   app.post('/api/auth/login', authLimiter, async (req, res) => {
     const { email, password } = req.body;
     if (!email || !password) return res.status(400).json({ message: 'Email and password are required' });
@@ -102,7 +110,7 @@ export function createApp() {
     const csrfToken = crypto.randomBytes(32).toString('hex');
     res.cookie('affiliate_admin', token, { ...authCookieOptions, maxAge: 8 * 60 * 60 * 1000 });
     res.cookie(csrfCookieName, csrfToken, { ...csrfCookieOptions, maxAge: 8 * 60 * 60 * 1000 });
-    res.json({ user: { email: user.email, role: user.role } });
+    res.json({ user: { email: user.email, role: user.role }, csrfToken });
   });
 
   app.post('/api/auth/logout', (_req, res) => {
