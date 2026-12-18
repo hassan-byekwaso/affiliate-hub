@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 
-const categories = ['Web Hosting', 'AI Tools', 'E-Commerce', 'VPN & Security', 'Marketing', 'Productivity'];
+const categories = ['Web Hosting', 'AI Tools', 'E-Commerce', 'VPN & Security', 'Marketing', 'Productivity', 'Smartphones', 'Electronics'];
 
 const productSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true },
@@ -9,6 +9,7 @@ const productSchema = new mongoose.Schema({
   tagline: { type: String, required: true },
   description: { type: String, required: true },
   logoUrl: { type: String, default: '' },
+  imageUrl: { type: String, default: '', validate: { validator: (value) => !value || /^https:\/\//i.test(value) || /^\/images\//i.test(value), message: 'imageUrl must use https:// or /images/' } },
   pricingText: { type: String, required: true },
   billingCycle: { type: String, default: 'Monthly / Annual' },
   freeTrialText: { type: String, default: '30-day money-back guarantee' },

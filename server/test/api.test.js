@@ -144,6 +144,13 @@ describe('public API', () => {
     expect(event.userAgentHash).toMatch(/^[a-f0-9]{64}$/);
   });
 
+  it('redirects clean Jumia affiliate URLs with 302', async () => {
+    await Product.updateOne({ slug: 'alpha-host' }, { $set: { affiliateUrl: 'https://jmia.io/Uh5WYib' } });
+    const res = await request(app).get('/go/alpha-host?src=card');
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe('https://jmia.io/Uh5WYib');
+  });
+
   it('blocks unsafe affiliate URLs and returns missing slug cleanly', async () => {
     const unsafe = await request(app).get('/go/beta-ai');
     expect(unsafe.status).toBe(500);
@@ -202,8 +209,16 @@ describe('admin API', () => {
     const csrfToken = init.body.csrfToken;
     const missingCsrf = await agent.post('/api/admin/products').set('Origin', 'http://localhost:5173').send({name:'Blocked',slug:'blocked',category:'Marketing',tagline:'Blocked',description:'Blocked',pricingText:'$10/mo',rating:4.4,pros:['Good'],cons:['Cost'],specs:[],affiliateUrl:'https://example.com/blocked',isPublished:true});
     expect(missingCsrf.status).toBe(403);
-    const create = await agent.post('/api/admin/products').set('Origin', 'http://localhost:5173').set('X-CSRF-Token', csrfToken).send({name:'Gamma',slug:'gamma',category:'Marketing',tagline:'Marketing tools',description:'Marketing platform',pricingText:'$10/mo',rating:4.4,pros:['Good'],cons:['Cost'],specs:[],affiliateUrl:'https://example.com/gamma',isPublished:true});
+    const create = await agent.post('/api/admin/products').set('Origin', 'http://localhost:5173').set('X-CSRF-Token', csrfToken).send({name:'Samsung Galaxy A06',slug:'samsung-galaxy-a06',category:'Smartphones',tagline:'Affordable smartphone',description:'An entry-level smartphone.',imageUrl:'https://images.example.com/a06.jpg',pricingText:'$120',rating:4.2,pros:['Large display'],cons:['Entry-level processor'],specs:[{label:'Storage',value:'64 GB'}],affiliateUrl:'https://jmia.io/Uh5WYib',isPublished:true});
     expect(create.status).toBe(201);
+    expect(create.body.category).toBe('Smartphones');
+    expect(create.body.imageUrl).toBe('https://images.example.com/a06.jpg');
+
+    const relativeImage = await agent.post('/api/admin/products').set('Origin', 'http://localhost:5173').set('X-CSRF-Token', csrfToken).send({name:'Local Image Product',slug:'local-image-product',category:'Electronics',tagline:'Hardware',description:'Hardware product.',imageUrl:'/images/product.jpg',pricingText:'$50',rating:4.0,pros:['Good'],cons:['Basic'],specs:[],affiliateUrl:'https://example.com/local',isPublished:true});
+    expect(relativeImage.status).toBe(201);
+
+    const unsafeImage = await agent.post('/api/admin/products').set('Origin', 'http://localhost:5173').set('X-CSRF-Token', csrfToken).send({name:'Unsafe Image',slug:'unsafe-image',category:'Electronics',tagline:'Hardware',description:'Hardware product.',imageUrl:'javascript:alert(1)',pricingText:'$50',rating:4.0,pros:['Good'],cons:['Basic'],specs:[],affiliateUrl:'https://example.com/unsafe',isPublished:true});
+    expect(unsafeImage.status).toBe(400);
   });
 
   it('sets secure cross-site cookies and trusts the production proxy', async () => {

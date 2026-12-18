@@ -45,6 +45,7 @@ export function createApp() {
   const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false });
   const publicLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 100, standardHeaders: true, legacyHeaders: false });
   const validAffiliateUrl = (value) => typeof value === 'string' && /^https?:\/\//i.test(value);
+  const validImageUrl = (value) => typeof value === 'string' && (!value || /^https:\/\//i.test(value) || /^\/images\//i.test(value));
   const configuredJwtSecret = process.env.JWT_SECRET?.trim();
   if (!configuredJwtSecret) throw new Error('Configuration error: JWT_SECRET is required.');
   const jwtSecret = configuredJwtSecret;
@@ -181,10 +182,12 @@ export function createApp() {
   app.get('/api/admin/products', requireAdmin, async (_req, res) => res.json(await Product.find().sort({ createdAt: -1 })));
   app.post('/api/admin/products', requireAdmin, async (req, res) => {
     if (!validAffiliateUrl(req.body.affiliateUrl)) return res.status(400).json({ message: 'affiliateUrl must start with http:// or https://' });
+    if (!validImageUrl(req.body.imageUrl)) return res.status(400).json({ message: 'imageUrl must use https:// or /images/' });
     res.status(201).json(await Product.create(req.body));
   });
   app.put('/api/admin/products/:id', requireAdmin, async (req, res) => {
     if (req.body.affiliateUrl && !validAffiliateUrl(req.body.affiliateUrl)) return res.status(400).json({ message: 'affiliateUrl must start with http:// or https://' });
+    if (req.body.imageUrl !== undefined && !validImageUrl(req.body.imageUrl)) return res.status(400).json({ message: 'imageUrl must use https:// or /images/' });
     const product = await Product.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
     if (!product) return res.status(404).json({ message: 'Product not found' });
     res.json(product);
