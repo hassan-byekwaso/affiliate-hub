@@ -195,11 +195,11 @@ describe('admin API', () => {
     expect(login.headers['set-cookie'][0]).toContain('SameSite=Lax');
     expect(login.headers['set-cookie'][0]).toContain('Path=/');
     expect(login.headers['set-cookie'][0]).not.toContain('Secure');
+    expect(login.body.csrfToken).toBe(init.body.csrfToken);
     const products = await agent.get('/api/admin/products').set('Origin', 'http://localhost:5173');
     expect(products.status).toBe(200);
     expect(products.body).toHaveLength(2);
-    const csrfCookie = login.headers['set-cookie'].find((value) => value.startsWith('affiliate_csrf='));
-    const csrfToken = csrfCookie.split(';')[0].split('=')[1];
+    const csrfToken = init.body.csrfToken;
     const missingCsrf = await agent.post('/api/admin/products').set('Origin', 'http://localhost:5173').send({name:'Blocked',slug:'blocked',category:'Marketing',tagline:'Blocked',description:'Blocked',pricingText:'$10/mo',rating:4.4,pros:['Good'],cons:['Cost'],specs:[],affiliateUrl:'https://example.com/blocked',isPublished:true});
     expect(missingCsrf.status).toBe(403);
     const create = await agent.post('/api/admin/products').set('Origin', 'http://localhost:5173').set('X-CSRF-Token', csrfToken).send({name:'Gamma',slug:'gamma',category:'Marketing',tagline:'Marketing tools',description:'Marketing platform',pricingText:'$10/mo',rating:4.4,pros:['Good'],cons:['Cost'],specs:[],affiliateUrl:'https://example.com/gamma',isPublished:true});

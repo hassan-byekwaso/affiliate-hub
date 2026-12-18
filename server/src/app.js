@@ -107,9 +107,8 @@ export function createApp() {
     const user = await User.findOne({ email: String(email).toLowerCase().trim() });
     if (!user || !(await bcrypt.compare(password, user.passwordHash))) return res.status(401).json({ message: 'Invalid email or password' });
     const token = signToken(user._id);
-    const csrfToken = crypto.randomBytes(32).toString('hex');
+    const csrfToken = req.cookies?.[csrfCookieName];
     res.cookie('affiliate_admin', token, { ...authCookieOptions, maxAge: 8 * 60 * 60 * 1000 });
-    res.cookie(csrfCookieName, csrfToken, { ...csrfCookieOptions, maxAge: 8 * 60 * 60 * 1000 });
     res.json({ user: { email: user.email, role: user.role }, csrfToken });
   });
 

@@ -12,14 +12,24 @@ const categories = ['Web Hosting','AI Tools','E-Commerce','VPN & Security','Mark
 let csrfToken = '';
 let csrfInitialization = null;
 
-async function api(path, options = {}) {
+async function api(path, options = {}, retryCsrf = true) {
   if (!API) throw new Error('VITE_API_URL must be set to the backend URL for production builds.');
   const headers = new Headers(options.headers || {});
   if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(options.method || 'GET') && csrfToken) {
     headers.set('X-CSRF-Token', csrfToken);
   }
-  const response = await fetch(`${API}${path}`, { ...options, credentials:'include', headers });
+  let response = await fetch(`${API}${path}`, { ...options, credentials:'include', headers });
+  if (!response.ok && response.status === 403 && retryCsrf && path !== '/api/auth/csrf' && path !== '/api/auth/login') {
+    const error = await response.json().catch(()=>({message:'Request failed'}));
+    if (error.message === 'CSRF validation failed') {
+      await forceInitializeCsrf();
+      const retryHeaders = new Headers(options.headers || {});
+      if (!retryHeaders.has('Content-Type')) retryHeaders.set('Content-Type', 'application/json');
+      retryHeaders.set('X-CSRF-Token', csrfToken);
+      response = await fetch(`${API}${path}`, { ...options, credentials:'include', headers:retryHeaders });
+    }
+  }
   if (!response.ok) throw new Error((await response.json().catch(()=>({message:'Request failed'}))).message);
   const data = response.status === 204 ? null : await response.json();
   if (path === '/api/auth/csrf' && data?.csrfToken) csrfToken = data.csrfToken;
@@ -30,7 +40,11 @@ async function api(path, options = {}) {
 
 async function initializeCsrf() {
   if (csrfToken) return csrfToken;
-  if (!csrfInitialization) csrfInitialization = api('/api/auth/csrf').finally(() => { csrfInitialization = null; });
+  return forceInitializeCsrf();
+}
+
+async function forceInitializeCsrf() {
+  if (!csrfInitialization) csrfInitialization = api('/api/auth/csrf', {}, false).finally(() => { csrfInitialization = null; });
   await csrfInitialization;
   return csrfToken;
 }
